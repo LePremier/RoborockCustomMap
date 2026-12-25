@@ -49,6 +49,26 @@ You can now override a Stock Floor Plan with your own Custom Floor Plan
 
 Reopen `Configure` **at any time** to Adjust, Replace, or Remove the Custom Floor Plan.
 
+#### Foreground Layer
+
+Optionally add a second image that is drawn **above** the robot's path, the robot
+and the charger, for example furniture on a transparent background. The map is
+then composed of three layers, bottom to top:
+
+1. Custom Floor Plan (floors, walls, doors)
+2. Path, robot, charger and the other drawables of the Roborock integration
+3. Foreground Layer
+
+Choose `Configure` → `Foreground Layer` and pick a PNG or WebP with transparency.
+It uses the Custom Floor Plan's position and scale, so make it the same size as
+the floor plan; a different size is stretched to fit. Draw furniture the robot
+drives under partially transparent, so its path stays visible underneath.
+Because everything is composed into one image with matching calibration, the
+layers stay aligned when you zoom or pan in a map card.
+
+Replacing or adjusting the Custom Floor Plan keeps the Foreground Layer;
+removing the Custom Floor Plan removes it too.
+
 ### Installation
 
 ### Installing via HACS

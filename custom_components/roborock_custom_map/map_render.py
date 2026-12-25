@@ -146,9 +146,24 @@ def _scaled_background(bg_bytes: bytes, scale_x: float, scale_y: float) -> Image
     return bg
 
 
+@lru_cache(maxsize=4)
+def _sized_foreground(fg_bytes: bytes, width: int, height: int) -> Image.Image:
+    """Decode the foreground layer and fit it to the scaled background's size.
+
+    The foreground shares the floor plan's placement, so it is stretched to the
+    exact pixel size of the scaled background (cached; treat read-only).
+    """
+    with Image.open(io.BytesIO(fg_bytes)) as src:
+        fg = ImageOps.exif_transpose(src).convert("RGBA")
+    if fg.size != (width, height):
+        fg = fg.resize((width, height), Image.Resampling.LANCZOS)
+    return fg
+
+
 def clear_scaled_backgrounds() -> None:
     """Drop cached decoded backgrounds (call on unload and when flows end)."""
     _scaled_background.cache_clear()
+    _sized_foreground.cache_clear()
 
 
 _ROTATE_TRANSPOSE = {
@@ -265,8 +280,13 @@ def compose_final(
     scale_x: float,
     scale_y: float,
     rotation: int,
+    fg_bytes: bytes | None = None,
 ) -> bytes:
-    """Composite the background under the drawables and encode as PNG.
+    """Composite background, drawables and optional foreground; encode as PNG.
+
+    Layer order, bottom to top: floor plan, drawables (path, robot, charger,
+    ...), foreground layer (e.g. furniture with transparency). The foreground
+    uses the floor plan's placement, so both stay aligned.
 
     offset_x/offset_y are the scaled override's top-left in the rotated frame.
     """
@@ -291,6 +311,9 @@ def compose_final(
     base_dest = (-origin_x, -origin_y)
     if base_dest[0] < canvas_w and base_dest[1] < canvas_h:
         canvas.alpha_composite(overlay, dest=base_dest)
+    if fg_bytes is not None and bg_dest[0] < canvas_w and bg_dest[1] < canvas_h:
+        canvas.alpha_composite(_sized_foreground(fg_bytes, ovr_w, ovr_h), dest=bg_dest)
+    if base_dest[0] < canvas_w and base_dest[1] < canvas_h:
         if mask is not None:
             full_mask = Image.new("L", (canvas_w, canvas_h), 0)
             full_mask.paste(mask, base_dest)
@@ -339,10 +362,24 @@ def read_override_file(hass: HomeAssistant, filename: str) -> bytes:
     return (override_dir(hass) / filename).read_bytes()
 
 
+def foreground_filename(rotation_key: str, ext: str) -> str:
+    """File name of a map's stored foreground layer."""
+    return f"{rotation_key}_fg.{ext}"
+
+
 def delete_override_files_for_key(hass: HomeAssistant, rotation_key: str) -> None:
     """Delete stored background files for a map (any extension)."""
     directory = override_dir(hass)
     if not directory.is_dir():
         return
     for path in directory.glob(f"{rotation_key}.*"):
+        path.unlink(missing_ok=True)
+
+
+def delete_foreground_files_for_key(hass: HomeAssistant, rotation_key: str) -> None:
+    """Delete stored foreground layer files for a map (any extension)."""
+    directory = override_dir(hass)
+    if not directory.is_dir():
+        return
+    for path in directory.glob(f"{rotation_key}_fg.*"):
         path.unlink(missing_ok=True)

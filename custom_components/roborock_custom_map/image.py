@@ -32,6 +32,8 @@ from .const import (
     CONF_ANCHOR_VX,
     CONF_ANCHOR_VY,
     CONF_BG_OVERRIDES,
+    CONF_FG_FILE,
+    CONF_FG_FILE_HASH,
     CONF_FILE,
     CONF_FILE_HASH,
     DEFAULT_MAP_ROTATION,
@@ -145,7 +147,7 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
         self._overlay_cache: tuple[bytes, Image.Image] | None = None
         self._mask_cache: tuple[bytes, Image.Image] | None = None
         self._layers_generation = 0
-        self._bg_cache: tuple[tuple[str, str], bytes] | None = None
+        self._file_cache: dict[str, tuple[tuple[str, str], bytes]] = {}
         self._composite_cache: tuple[tuple, bytes] | None = None
         self._override_render_ok: bool | None = None
 
@@ -285,26 +287,30 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
         return self._mask_cache[1]
 
     async def _async_get_override_bytes(
-        self, filename: str, file_hash: str | None
+        self, filename: str, file_hash: str | None, role: str = "bg"
     ) -> bytes | None:
-        """Return the stored background image, cached per (filename, hash)."""
+        """Return a stored layer image (floor plan or foreground).
+
+        Cached per role and (filename, hash).
+        """
+        cached = self._file_cache.get(role)
         if (
             file_hash is not None
-            and self._bg_cache is not None
-            and self._bg_cache[0] == (filename, file_hash)
+            and cached is not None
+            and cached[0] == (filename, file_hash)
         ):
-            return self._bg_cache[1]
+            return cached[1]
         try:
             data = await self.hass.async_add_executor_job(
                 map_render.read_override_file, self.hass, filename
             )
         except OSError as err:
             _LOGGER.warning(
-                "Background override file %s is unreadable: %s", filename, err
+                "Override layer file %s is unreadable: %s", filename, err
             )
             return None
         if file_hash is not None:
-            self._bg_cache = ((filename, file_hash), data)
+            self._file_cache[role] = ((filename, file_hash), data)
         return data
 
     @callback
@@ -339,8 +345,9 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
             scale_x = preview.scale_x
             scale_y = preview.scale_y
             invert_walls = preview.invert_walls
+            fg = preview.fg_bytes
             variant: tuple = ("preview", preview.flow_id, preview.revision)
-            filename = file_hash = None
+            filename = file_hash = fg_filename = fg_hash = None
         else:
             override = self.config_entry.options.get(CONF_BG_OVERRIDES, {}).get(
                 self.rotation_key, {}
@@ -348,9 +355,12 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
             bg = None
             scale_x, scale_y = override_scales(override)
             invert_walls = False
+            fg = None
             filename = override.get(CONF_FILE)
             file_hash = override.get(CONF_FILE_HASH)
-            variant = ("saved", filename, file_hash)
+            fg_filename = override.get(CONF_FG_FILE)
+            fg_hash = override.get(CONF_FG_FILE_HASH)
+            variant = ("saved", filename, file_hash, fg_filename, fg_hash)
             if filename is None:
                 self._set_override_render_ok(False)
                 return None
@@ -373,9 +383,12 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
                 if bg is None:
                     self._set_override_render_ok(False)
                     return None
+            if fg is None and fg_filename is not None:
+                # A missing foreground only drops that layer (logged), never the map.
+                fg = await self._async_get_override_bytes(fg_filename, fg_hash, "fg")
 
             composite = await self.hass.async_add_executor_job(
-                map_render.compose_final, overlay, mask, bg, *params
+                map_render.compose_final, overlay, mask, bg, *params, fg
             )
             self._composite_cache = (cache_key, composite)
             self._set_override_render_ok(True)

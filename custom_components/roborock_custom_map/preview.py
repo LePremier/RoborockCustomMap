@@ -24,6 +24,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from . import map_render
 from .const import (
     CONF_CONFIRM,
+    CONF_FG_FILE,
+    CONF_FG_REMOVE,
     CONF_FILE,
     CONF_MAP_ROTATION,
     CONF_OFFSET_X,
@@ -60,11 +62,14 @@ class PreviewSession:
     scale_x: float = 1.0
     scale_y: float = 1.0
     rotation: int = 0
-    mode: Literal["upload", "tune", "remove"] = "tune"
+    mode: Literal["upload", "tune", "remove", "foreground"] = "tune"
     invert_walls: bool = False
     revision: int = field(default_factory=lambda: next(_preview_revision))
     file_id: str | None = None
     fallback_bg: bytes | None = None
+    fg_bytes: bytes | None = None
+    fallback_fg: bytes | None = None
+    pending_fg: bytes | None = None
     last_active: float = field(default_factory=time.monotonic)
 
     @property
@@ -230,6 +235,19 @@ async def ws_start_preview(
                     _read_pending_upload, hass, new_file_id
                 )
                 session.bg_bytes = data if data is not None else session.fallback_bg
+    elif session.mode == "foreground":
+        new_file_id = user_input.get(CONF_FG_FILE) or None
+        if new_file_id != session.file_id:
+            session.file_id = new_file_id
+            session.pending_fg = None
+            if new_file_id is not None:
+                session.pending_fg = await hass.async_add_executor_job(
+                    _read_pending_upload, hass, new_file_id
+                )
+        if user_input.get(CONF_FG_REMOVE):
+            session.fg_bytes = None
+        else:
+            session.fg_bytes = session.pending_fg or session.fallback_fg
     elif session.mode == "remove":
         session.bg_bytes = (
             None if user_input.get(CONF_CONFIRM) else session.fallback_bg

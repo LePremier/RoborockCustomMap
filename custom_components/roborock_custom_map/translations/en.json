@@ -22,6 +22,7 @@
         "menu_options": {
           "tune": "Adjust Custom Floor Plan",
           "upload": "Replace Custom Floor Plan",
+          "foreground": "Foreground Layer (above the path)",
           "remove_confirm": "Remove Custom Floor Plan"
         }
       },
@@ -47,6 +48,14 @@
           "scale_x": "Horizontal Multiplier applied to your Custom Floor Plan",
           "scale_y": "Vertical Multiplier applied to your Custom Floor Plan",
           "map_rotation": "Rotation applied to the Physical Walls"
+        }
+      },
+      "foreground": {
+        "title": "Foreground Layer",
+        "description": "Optional image drawn above the robot's path, e.g. furniture on a transparent background. It uses the same position and scale as your Custom Floor Plan, so give it the same size. Use partial transparency where the robot drives underneath, so its path stays visible.",
+        "data": {
+          "fg_file": "Choose File (PNG or WebP with transparency)",
+          "fg_remove": "Remove the Foreground Layer"
         }
       },
       "remove_confirm": {

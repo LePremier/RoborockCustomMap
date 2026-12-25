@@ -22,6 +22,7 @@
         "menu_options": {
           "tune": "Eigenen Grundriss anpassen",
           "upload": "Eigenen Grundriss ersetzen",
+          "foreground": "Vordergrund-Ebene (über der Spur)",
           "remove_confirm": "Eigenen Grundriss entfernen"
         }
       },
@@ -47,6 +48,14 @@
           "scale_x": "Horizontaler Faktor für deinen eigenen Grundriss",
           "scale_y": "Vertikaler Faktor für deinen eigenen Grundriss",
           "map_rotation": "Drehung der physischen Wände"
+        }
+      },
+      "foreground": {
+        "title": "Vordergrund-Ebene",
+        "description": "Optionales Bild, das über der Spur des Roboters liegt, z. B. Möbel auf transparentem Hintergrund. Es nutzt Position und Skalierung deines eigenen Grundrisses, gib ihm daher dieselbe Größe. Wo der Roboter darunter fährt, halbtransparent zeichnen, damit seine Spur sichtbar bleibt.",
+        "data": {
+          "fg_file": "Datei auswählen (PNG oder WebP mit Transparenz)",
+          "fg_remove": "Vordergrund-Ebene entfernen"
         }
       },
       "remove_confirm": {

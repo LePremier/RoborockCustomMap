@@ -33,6 +33,9 @@ from .const import (
     CONF_ANCHOR_VY,
     CONF_BG_OVERRIDES,
     CONF_CONFIRM,
+    CONF_FG_FILE,
+    CONF_FG_FILE_HASH,
+    CONF_FG_REMOVE,
     CONF_FILE,
     CONF_FILE_HASH,
     CONF_MAP_ROTATION,
@@ -73,6 +76,10 @@ UPLOAD_SCHEMA = vol.Schema(
             )
         )
     }
+)
+
+FG_FILE_SELECTOR = FileSelector(
+    FileSelectorConfig(accept="image/png,image/webp,.png,.webp")
 )
 
 OFFSET_SELECTOR = NumberSelector(
@@ -240,7 +247,7 @@ class OptionsFlowHandler(OptionsFlow):
         """Manage an existing override."""
         return self.async_show_menu(
             step_id="map_menu",
-            menu_options=["tune", "upload", "remove_confirm"],
+            menu_options=["tune", "upload", "foreground", "remove_confirm"],
         )
 
     async def async_step_upload(
@@ -281,6 +288,7 @@ class OptionsFlowHandler(OptionsFlow):
         fallback_bg = await self._async_current_bg_bytes()
         off_x, off_y, scale_x, scale_y = self._stored_placement(override, rotation)
         self._async_seed_preview(
+            fg_bytes=await self._async_current_fg_bytes(),
             bg_bytes=fallback_bg,
             offset_x=off_x,
             offset_y=off_y,
@@ -356,6 +364,7 @@ class OptionsFlowHandler(OptionsFlow):
         }
 
         self._async_seed_preview(
+            fg_bytes=await self._async_current_fg_bytes(),
             bg_bytes=bg,
             offset_x=defaults[CONF_OFFSET_X],
             offset_y=defaults[CONF_OFFSET_Y],
@@ -399,6 +408,11 @@ class OptionsFlowHandler(OptionsFlow):
                 self.hass,
                 choice.rotation_key,
             )
+            await self.hass.async_add_executor_job(
+                map_render.delete_foreground_files_for_key,
+                self.hass,
+                choice.rotation_key,
+            )
             return self._async_save_override_record(None)
 
         if choice.entity_id is not None:
@@ -409,6 +423,7 @@ class OptionsFlowHandler(OptionsFlow):
                 override, rotation
             )
             self._async_seed_preview(
+                fg_bytes=await self._async_current_fg_bytes(),
                 bg_bytes=current_bg,
                 offset_x=off_x,
                 offset_y=off_y,
@@ -423,6 +438,97 @@ class OptionsFlowHandler(OptionsFlow):
             step_id="remove_confirm",
             data_schema=REMOVE_SCHEMA,
             preview=DOMAIN if choice.entity_id is not None else None,
+        )
+
+    async def async_step_foreground(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Upload, replace or remove the foreground layer, with a live preview.
+
+        The foreground (e.g. furniture on a transparent background) is drawn
+        above the robot's path and shares the floor plan's placement.
+        """
+        choice = self._choice
+        errors: dict[str, str] = {}
+        override = self._current_override()
+        if override is None:
+            return self.async_abort(reason="missing_override_file")
+
+        if user_input is not None:
+            if user_input.get(CONF_FG_REMOVE):
+                await self.hass.async_add_executor_job(
+                    map_render.delete_foreground_files_for_key,
+                    self.hass,
+                    choice.rotation_key,
+                )
+                return self._async_save_override_record(
+                    {
+                        key: value
+                        for key, value in override.items()
+                        if key not in (CONF_FG_FILE, CONF_FG_FILE_HASH)
+                    }
+                )
+            if not (file_id := user_input.get(CONF_FG_FILE)):
+                return self._async_close()
+            try:
+                data, ext = await self.hass.async_add_executor_job(
+                    self._read_uploaded_file, file_id
+                )
+            except map_render.InvalidBackgroundImage as err:
+                errors["base"] = err.error_key
+            else:
+                filename = map_render.foreground_filename(choice.rotation_key, ext)
+
+                def _persist() -> str:
+                    map_render.delete_foreground_files_for_key(
+                        self.hass, choice.rotation_key
+                    )
+                    map_render.save_override_file(self.hass, filename, data)
+                    return hashlib.sha1(data).hexdigest()[:16]
+
+                try:
+                    file_hash = await self.hass.async_add_executor_job(_persist)
+                except OSError as err:
+                    _LOGGER.error(
+                        "Could not store foreground layer for %s: %s",
+                        choice.rotation_key,
+                        err,
+                    )
+                    return self.async_abort(reason="write_failed")
+                return self._async_save_override_record(
+                    {**override, CONF_FG_FILE: filename, CONF_FG_FILE_HASH: file_hash}
+                )
+
+        if self._raw_map_bytes() is None:
+            return self.async_abort(reason="no_raw_map")
+        if choice.entity_id is None:
+            return self.async_abort(reason="no_entity")
+        if (bg := await self._async_current_bg_bytes()) is None:
+            return self.async_abort(reason="missing_override_file")
+
+        current_fg = await self._async_current_fg_bytes()
+        rotation = self._current_rotation()
+        off_x, off_y, scale_x, scale_y = self._stored_placement(override, rotation)
+        self._async_seed_preview(
+            bg_bytes=bg,
+            offset_x=off_x,
+            offset_y=off_y,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            rotation=rotation,
+            mode="foreground",
+            fg_bytes=current_fg,
+            fallback_fg=current_fg,
+        )
+
+        schema: dict[Any, Any] = {vol.Optional(CONF_FG_FILE): FG_FILE_SELECTOR}
+        if current_fg is not None:
+            schema[vol.Optional(CONF_FG_REMOVE, default=False)] = bool
+        return self.async_show_form(
+            step_id="foreground",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            preview=DOMAIN,
         )
 
     @callback
@@ -517,8 +623,14 @@ class OptionsFlowHandler(OptionsFlow):
         else:
             return self.async_abort(reason="missing_override_file")
 
+        fg_keys = {
+            key: override[key]
+            for key in (CONF_FG_FILE, CONF_FG_FILE_HASH)
+            if override is not None and key in override
+        }
         options = self._merged_options(
             {
+                **fg_keys,
                 CONF_FILE: filename,
                 CONF_FILE_HASH: file_hash,
                 CONF_ANCHOR_VX: anchor_vx,
@@ -598,6 +710,18 @@ class OptionsFlowHandler(OptionsFlow):
         return get_map_rotation(
             self.hass, self.config_entry.entry_id, self._choice.rotation_key
         )
+
+    async def _async_current_fg_bytes(self) -> bytes | None:
+        """Bytes of the map's stored foreground layer, or None when there is none."""
+        override = self._current_override()
+        if override is None or CONF_FG_FILE not in override:
+            return None
+        try:
+            return await self.hass.async_add_executor_job(
+                map_render.read_override_file, self.hass, override[CONF_FG_FILE]
+            )
+        except OSError:
+            return None
 
     async def _async_current_bg_bytes(self) -> bytes | None:
         """Bytes of the map's stored floor plan, or None when there is none."""
